@@ -1,0 +1,8 @@
+# input data (Zenodo archive) and everything the scripts produce
+data/
+outputs/
+# SGE job logs
+*.o[0-9]*
+*.e[0-9]*
+__pycache__/
+*.pyc
