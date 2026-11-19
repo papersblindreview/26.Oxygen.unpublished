@@ -2,7 +2,6 @@
 
 Code for the manuscript
 
-> L. Menicali, S. F. Jane, D. H. Richter, D. Bolster, S. Jones, S. Castruccio.
 > *A Mixture-of-Experts, Physics-Informed Neural Network Approach to Dissolved Oxygen and Temperature in Lakes.*
 
 The model predicts temperature (T) and dissolved oxygen (DO) profiles jointly across 195 North American lakes.
