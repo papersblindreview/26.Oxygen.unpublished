@@ -10,7 +10,7 @@ with a data-driven expert, weighting the two by depth and season. Prediction int
 prediction. The model is compared with its two experts alone and with the process-based lake model GLM-AED.
 
 <!-- TODO before publishing: add the Zenodo DOI here and in the Data section -->
-Data: [Zenodo archive, DOI to be added](10.5281/zenodo.24373545)
+Data: [Zenodo archive](10.5281/zenodo.24373545)
 
 <p align="center"><img src="docs/map.png" width="85%"><br>
 <em>The 195 lakes: 175 training lakes (blue) and 20 holdout lakes (orange) never seen in training.</em></p>
