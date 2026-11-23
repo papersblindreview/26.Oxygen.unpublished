@@ -35,7 +35,8 @@ Outputs (outputs/figures/)
                               split = val (seen lakes, validation period), test (seen lakes), holdout (lakes)
     physics_pooled_K.png      diffusivity K of the mixture's physics expert over the year (by month), one column
                               per depth group; lines = three layers of the water column (top / middle / bottom,
-                              by relative depth): median across lakes, band = IQR
+                              by relative depth): functional boxplot across lakes of the monthly curves (modified
+                              band depth; line = most typical lake, band = 50% central region)
     physics_pooled_S_agriculture.png  net source S = P - R by class of watershed agriculture (AG_CLASSES; perag
                               in data/Use_Data.csv; lakes without land-use data left out): depth x season map
                               per class and cumulative bottom-layer O2 change from May 1 per class (one row)
@@ -504,62 +505,78 @@ def plot_heatmaps(pred):
             plt.close(fig)
 
 
-def monthly(d, col, log=False):
-    """Median / IQR across lakes per month (each lake = its own monthly median first)."""
+def lake_curves(d, col, log=False):
+    """Lakes x months (1-12) table of each lake's monthly median of `col` (log10 if `log`). Months with fewer
+    than POOL_MIN_LAKES lakes are dropped; lakes missing any of the remaining months are left out, so every
+    curve is complete on the same months."""
     x = np.log10(d[col]) if log else d[col]
-    per_lake = x.groupby([d["lake_id"], d["month"]]).median()
-    g = per_lake.groupby(level="month")
-    s = pd.DataFrame({"median": g.median(), "q25": g.quantile(0.25), "q75": g.quantile(0.75), "n": g.size()})
-    s = s.reindex(range(1, 13))
-    if log:
-        s[["median", "q25", "q75"]] = 10 ** s[["median", "q25", "q75"]]
-    return s
+    c = x.groupby([d["lake_id"], d["month"]]).median().unstack().reindex(columns=range(1, 13))
+    c = c.loc[:, c.notna().sum() >= POOL_MIN_LAKES]
+    return c.dropna()
 
 
-def draw_layers(ax, dg, col, log, gkey):
-    """Monthly median (line) and IQR (band) across lakes of `col`, one line per layer; returns the CSV rows."""
-    rows = []
-    for lname, (lo, hi, colour, marker) in POOL_LAYERS.items():
-        d = dg[(dg["zr"] >= lo) & (dg["zr"] <= hi)]
-        if d.empty:
-            continue
-        s = monthly(d, col, log)
-        ok = s["n"] >= POOL_MIN_LAKES
-        s.loc[~ok, ["median", "q25", "q75"]] = np.nan          # too few lakes: gap
-        ax.plot(s.index, s["median"], color=colour, lw=2, marker=marker, ms=6)
-        ax.fill_between(s.index, s["q25"], s["q75"], color=colour, alpha=0.15)
-        for m in s.index[ok]:
-            rows.append(dict(group=gkey, layer=lname, term=col, month=m, median=s.at[m, "median"],
-                             q25=s.at[m, "q25"], q75=s.at[m, "q75"], n_lakes=int(s.at[m, "n"])))
-    if log:
-        ax.set_yscale("log")
-    else:
-        ax.axhline(0, color="k", lw=0.6)
-    month_axis(ax)
-    tidy(ax, x=False, y=True)
-    return rows
+def functional_boxplot(curves, factor=1.5):
+    """Functional boxplot (Sun & Genton 2011) of the rows of `curves` (n curves x T points), ranked by modified
+    band depth (bands of two curves). Returns the deepest curve (median), the envelope of the 50% deepest
+    curves (central region), the envelope of the non-outlying curves (whiskers) and the outlier mask: curves
+    outside the central region inflated by `factor` x its width at any point."""
+    x = np.asarray(curves, float)
+    n = len(x)
+    r = x.argsort(axis=0).argsort(axis=0) + 1                    # rank of each curve at each point, 1..n
+    depth = ((n - r) * (r - 1) + (n - 1)).mean(axis=1) / (n * (n - 1) / 2)
+    order = np.argsort(-depth)
+    core = x[order[:int(np.ceil(0.5 * n))]]
+    lo, hi = core.min(axis=0), core.max(axis=0)
+    fence_lo, fence_hi = lo - factor * (hi - lo), hi + factor * (hi - lo)
+    out = ((x < fence_lo) | (x > fence_hi)).any(axis=1)
+    keep = x[~out]
+    return dict(median=x[order[0]], lo=lo, hi=hi, wlo=keep.min(axis=0), whi=keep.max(axis=0), outliers=out)
 
 
-def layer_handles():
-    return [plt.Line2D([], [], color=c, lw=2, marker=mk, ms=7, label=n) for n, (_, _, c, mk) in POOL_LAYERS.items()]
+def draw_fbplot(ax, d, col, log, colour, marker):
+    """Functional boxplot across lakes of the monthly curves of `col`, reduced to the most typical curve
+    (line) and the 50% central region (band). Returns (curves table, boxplot dict) or None if too few lakes."""
+    c = lake_curves(d, col, log)
+    if len(c) < POOL_MIN_LAKES:
+        return None
+    fb = functional_boxplot(c.values)
+    back = (lambda v: 10 ** v) if log else (lambda v: v)
+    months = np.arange(1, 13)
+    on = lambda v: pd.Series(back(v), index=c.columns).reindex(months).values   # gaps where months dropped
+    ax.fill_between(months, on(fb["lo"]), on(fb["hi"]), color=colour, alpha=0.2, lw=0)
+    ax.plot(months, on(fb["median"]), color=colour, lw=2, marker=marker, ms=6)
+    return c, fb
 
 
 def plot_physics_K(p):
-    """Diffusivity K over the year, one column per depth group (lines = layers of the water column).
-    Returns the CSV rows."""
+    """Diffusivity K over the year: functional boxplot across lakes, one column per depth group, one curve +
+    band per layer of the water column. Returns the CSV rows."""
     fig, axes = plt.subplots(1, len(GROUPS), figsize=(5.5 * len(GROUPS), 5.2), squeeze=False, sharex=True,
                              sharey=True)
     axes = axes[0]
     rows = []
     for ax, (gkey, (glabel, *_)) in zip(axes, GROUPS.items()):
         dg = p[p["group"] == gkey]
-        rows += draw_layers(ax, dg, "K", True, gkey)
+        for lname, (lo, hi, colour, marker) in POOL_LAYERS.items():
+            res = draw_fbplot(ax, dg[(dg["zr"] >= lo) & (dg["zr"] <= hi)], "K", True, colour, marker)
+            if res is None:
+                continue
+            curves, fb = res
+            for i, m in enumerate(curves.columns):
+                rows.append(dict(group=gkey, layer=lname, term="K", month=m, median=10 ** fb["median"][i],
+                                 central_lo=10 ** fb["lo"][i], central_hi=10 ** fb["hi"][i],
+                                 n_lakes=len(curves)))
+        ax.set_yscale("log")
+        month_axis(ax)
+        tidy(ax, x=False, y=True)
         ax.set_title(f"{glabel}\n{dg['lake_id'].nunique()} lakes")
     axes[0].set_ylabel(r"Diffusivity K (m$^2$/d)")
     for ax in axes[1:]:
         ax.tick_params(axis="y", labelleft=False)
-    fig.suptitle("Diffusivity of the mixture's physics expert over the year (median across lakes, band = IQR)")
-    legend_below(fig, layer_handles())
+    fig.suptitle("Diffusivity of the mixture's physics expert over the year (functional boxplot across lakes: "
+                 "line = most typical lake, band = 50% central region)")
+    legend_below(fig, [plt.Line2D([], [], color=c, lw=2, marker=mk, ms=7, label=n)
+                       for n, (_, _, c, mk) in POOL_LAYERS.items()])
     fig.tight_layout(rect=(0, 0.08, 1, 0.95))
     fig.savefig(os.path.join(OUT_DIR, "physics_pooled_K.png"), dpi=130, bbox_inches="tight")
     plt.close(fig)
