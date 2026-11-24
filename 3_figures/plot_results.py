@@ -522,9 +522,19 @@ def plot_do_residuals(lakes, pred):
     """DO of the mixture, one figure per evaluation set (test period of the seen lakes, all rows of the holdout
     lakes): (a) predicted against observed, with R^2 = 1 - SS_res / SS_tot (against the 1:1 line, not the
     squared correlation); residual = observed - predicted against (b) observed DO, (c) observation depth and
-    (d) maximum lake depth. Points are single observations; black line = median residual in quantile bins."""
+    (d) maximum lake depth. Points are single observations; dashed = 1:1 line / zero residual; black line =
+    median residual in quantile bins."""
+    with plt.rc_context(RESID_FONTS):
+        _plot_do_residuals(lakes, pred)
+
+
+RESID_FONTS = {"font.size": 14, "axes.titlesize": 15, "axes.labelsize": 15, "xtick.labelsize": 13,
+               "ytick.labelsize": 13}
+
+
+def _plot_do_residuals(lakes, pred):
     p = pred["mixture"].merge(lakes[["lake_id", "bottom"]], on="lake_id")
-    for split, desc in [("test", "test period, seen lakes"), ("holdout", "holdout lakes, all observations")]:
+    for split in ["test", "holdout"]:
         d = p[(p["split"] == split)].dropna(subset=["do_con", "O_pred"])
         if d.empty:
             continue
@@ -537,16 +547,13 @@ def plot_do_residuals(lakes, pred):
         ax.scatter(obs, prd, **pts)
         hi = float(np.nanpercentile(np.r_[obs, prd], 99.9)) * 1.05
         ax.plot([0, hi], [0, hi], color="k", lw=1, ls="--")
-        ax.set(xlim=(0, hi), ylim=(0, hi), xlabel="observed DO (mg/L)", ylabel="predicted DO (mg/L)",
-               title="(a) Predicted vs observed")
+        ax.set(xlim=(0, hi), ylim=(0, hi), xlabel="observed DO (mg/L)", ylabel="predicted DO (mg/L)", title="(a)")
         ax.set_aspect("equal")
-        ax.text(0.04, 0.96, f"$R^2$ = {r2:.3f}\nRMSE = {np.sqrt(np.mean(res ** 2)):.2f} mg/L\nn = {len(d):,}",
-                transform=ax.transAxes, ha="left", va="top")
-        panels = [(axes[0, 1], obs, "observed DO (mg/L)", "(b) Residual vs observed DO", False),
-                  (axes[1, 0], d["depth"].values, "observation depth (m)", "(c) Residual vs observation depth",
-                   False),
-                  (axes[1, 1], d["bottom"].values, "maximum lake depth (m)", "(d) Residual vs maximum lake depth",
-                   True)]
+        ax.text(0.05, 0.95, f"$R^2$ = {r2:.2f}", transform=ax.transAxes, ha="left", va="top")
+        tidy(ax, x=True, y=True)
+        panels = [(axes[0, 1], obs, "observed DO (mg/L)", "(b)", False),
+                  (axes[1, 0], d["depth"].values, "observation depth (m)", "(c)", False),
+                  (axes[1, 1], d["bottom"].values, "maximum lake depth (m)", "(d)", True)]
         lim = float(np.nanpercentile(np.abs(res), 99.9)) * 1.05
         for ax, x, xlabel, title, log in panels:
             ax.scatter(x, res, **pts)
@@ -562,14 +569,9 @@ def plot_do_residuals(lakes, pred):
                 ax.set_xticks(ticks)
                 ax.set_xticklabels([f"{t:g}" for t in ticks])
         axes[0, 1].set_xlim(0, hi)                   # same DO range as (a)
-        axes[0, 1].set_ylabel("residual, observed − predicted (mg/L)")
-        axes[1, 0].set_ylabel("residual, observed − predicted (mg/L)")
-        tidy(axes[0, 0], x=True, y=True)
-        legend_below(fig, [plt.Line2D([], [], color="tab:blue", marker="o", ls="", ms=4, label="observation"),
-                           plt.Line2D([], [], color="k", lw=1, ls="--", label="1:1 line / zero residual"),
-                           plt.Line2D([], [], color="k", lw=2, label="median residual (binned)")])
-        fig.suptitle(f"Mixture: dissolved oxygen, {desc}")
-        fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+        for ax in (axes[0, 1], axes[1, 0]):
+            ax.set_ylabel("residual (mg/L)")
+        fig.tight_layout()
         fig.savefig(os.path.join(OUT_DIR, f"do_residuals_{split}.png"), dpi=150, bbox_inches="tight")
         plt.close(fig)
 
