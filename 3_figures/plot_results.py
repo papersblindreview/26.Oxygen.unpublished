@@ -33,6 +33,9 @@ Outputs (outputs/figures/)
     map_rmse.png              lake map coloured by RMSE (seen: test period, circles; holdout: diamonds)
     heatmaps_<split>_<case>.png  RMSE by season x depth bin (5 bins), temperature and oxygen side by side;
                               split = val (seen lakes, validation period), test (seen lakes), holdout (lakes)
+    do_residuals_<set>.png    mixture DO, set = test (seen lakes, test period) / holdout (all rows): predicted vs
+                              observed with R^2 (1 - SS_res/SS_tot); residual (observed - predicted) against
+                              observed DO, observation depth and maximum lake depth (binned median line)
     physics_pooled_K.png      diffusivity K of the mixture's physics expert over the year (by month), one column
                               per depth group; lines = three layers of the water column (top / middle / bottom,
                               by relative depth): functional boxplot across lakes of the monthly curves (modified
@@ -503,6 +506,72 @@ def plot_heatmaps(pred):
                          f"(blank: < {HEATMAP_MIN_N} observations)")
             fig.savefig(os.path.join(OUT_DIR, f"heatmaps_{split}_{m}.png"), dpi=130, bbox_inches="tight")
             plt.close(fig)
+
+
+def binned_median(x, y, n_bins=20, min_n=50):
+    """Median of y in quantile bins of x (bins with fewer than min_n points dropped); returns (x_mid, median)."""
+    edges = np.unique(np.quantile(x, np.linspace(0, 1, n_bins + 1)))
+    b = np.clip(np.digitize(x, edges[1:-1]), 0, len(edges) - 2)
+    g = pd.DataFrame({"b": b, "x": x, "y": y}).groupby("b")
+    s = g.agg(x=("x", "median"), y=("y", "median"), n=("y", "size"))
+    s = s[s["n"] >= min_n]
+    return s["x"].values, s["y"].values
+
+
+def plot_do_residuals(lakes, pred):
+    """DO of the mixture, one figure per evaluation set (test period of the seen lakes, all rows of the holdout
+    lakes): (a) predicted against observed, with R^2 = 1 - SS_res / SS_tot (against the 1:1 line, not the
+    squared correlation); residual = observed - predicted against (b) observed DO, (c) observation depth and
+    (d) maximum lake depth. Points are single observations; black line = median residual in quantile bins."""
+    p = pred["mixture"].merge(lakes[["lake_id", "bottom"]], on="lake_id")
+    for split, desc in [("test", "test period, seen lakes"), ("holdout", "holdout lakes, all observations")]:
+        d = p[(p["split"] == split)].dropna(subset=["do_con", "O_pred"])
+        if d.empty:
+            continue
+        obs, prd = d["do_con"].values, d["O_pred"].values
+        res = obs - prd
+        r2 = 1 - np.sum(res ** 2) / np.sum((obs - obs.mean()) ** 2)
+        pts = dict(s=2, alpha=0.08 if len(d) > 20_000 else 0.25, color="tab:blue", lw=0, rasterized=True)
+        fig, axes = plt.subplots(2, 2, figsize=(11, 9))
+        ax = axes[0, 0]
+        ax.scatter(obs, prd, **pts)
+        hi = float(np.nanpercentile(np.r_[obs, prd], 99.9)) * 1.05
+        ax.plot([0, hi], [0, hi], color="k", lw=1, ls="--")
+        ax.set(xlim=(0, hi), ylim=(0, hi), xlabel="observed DO (mg/L)", ylabel="predicted DO (mg/L)",
+               title="(a) Predicted vs observed")
+        ax.set_aspect("equal")
+        ax.text(0.04, 0.96, f"$R^2$ = {r2:.3f}\nRMSE = {np.sqrt(np.mean(res ** 2)):.2f} mg/L\nn = {len(d):,}",
+                transform=ax.transAxes, ha="left", va="top")
+        panels = [(axes[0, 1], obs, "observed DO (mg/L)", "(b) Residual vs observed DO", False),
+                  (axes[1, 0], d["depth"].values, "observation depth (m)", "(c) Residual vs observation depth",
+                   False),
+                  (axes[1, 1], d["bottom"].values, "maximum lake depth (m)", "(d) Residual vs maximum lake depth",
+                   True)]
+        lim = float(np.nanpercentile(np.abs(res), 99.9)) * 1.05
+        for ax, x, xlabel, title, log in panels:
+            ax.scatter(x, res, **pts)
+            xm, ym = binned_median(np.log10(x) if log else x, res)
+            ax.plot(10 ** xm if log else xm, ym, color="k", lw=2)
+            ax.axhline(0, color="k", lw=0.8, ls="--")
+            if log:
+                ax.set_xscale("log")
+            ax.set(ylim=(-lim, lim), xlabel=xlabel, title=title)
+            tidy(ax, x=True, y=True)
+            if log:                                  # plain depth labels instead of 10^1, 10^2
+                ticks = [t for t in [2, 5, 10, 20, 50, 100, 200] if x.min() <= t * 1.2 and t <= x.max() * 1.2]
+                ax.set_xticks(ticks)
+                ax.set_xticklabels([f"{t:g}" for t in ticks])
+        axes[0, 1].set_xlim(0, hi)                   # same DO range as (a)
+        axes[0, 1].set_ylabel("residual, observed − predicted (mg/L)")
+        axes[1, 0].set_ylabel("residual, observed − predicted (mg/L)")
+        tidy(axes[0, 0], x=True, y=True)
+        legend_below(fig, [plt.Line2D([], [], color="tab:blue", marker="o", ls="", ms=4, label="observation"),
+                           plt.Line2D([], [], color="k", lw=1, ls="--", label="1:1 line / zero residual"),
+                           plt.Line2D([], [], color="k", lw=2, label="median residual (binned)")])
+        fig.suptitle(f"Mixture: dissolved oxygen, {desc}")
+        fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+        fig.savefig(os.path.join(OUT_DIR, f"do_residuals_{split}.png"), dpi=150, bbox_inches="tight")
+        plt.close(fig)
 
 
 def lake_curves(d, col, log=False):
@@ -1002,6 +1071,7 @@ def main():
     plot_coverage()
     plot_map(lakes, pred)
     plot_heatmaps(pred)
+    plot_do_residuals(lakes, pred)
     print("global figures done", flush=True)
 
     plot_physics_pooled(lakes, load_profiles_all(["lake_id", "date", "depth", "K", "P", "R"]))
