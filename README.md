@@ -9,8 +9,7 @@ variable, it combines a physics-informed expert, constrained by vertical transpo
 with a data-driven expert, weighting the two by depth and season. Prediction intervals come from conformal
 prediction. The model is compared with its two experts alone and with the process-based lake model GLM-AED.
 
-<!-- TODO before publishing: add the Zenodo DOI here and in the Data section -->
-Data: [Zenodo archive](10.5281/zenodo.24373545)
+Data: [Hugging Face Dataset](https://huggingface.co/datasets/papersblindreview/26.Oxygen.unpublished)
 
 <p align="center"><img src="docs/map.png" width="85%"><br>
 <em>The 195 lakes: 175 training lakes (blue) and 20 holdout lakes (orange) never seen in training.</em></p>
@@ -49,7 +48,7 @@ The folders are numbered in the order they are run.
 4_glm_aed/    process-based baseline (GLM-AED) and its comparison with the model
 jobs/         job scripts to run each step on an SGE cluster
 docs/         images of this README
-data/         input data, from the Zenodo archive (not tracked by git)
+data/         input data, from the Hugging Face dataset (not tracked by git)
 outputs/      everything the scripts write (not tracked by git)
 ```
 
@@ -66,7 +65,14 @@ baseline.
 
 ## Data
 
-Place the input files from the Zenodo archive in `data/`:
+Place the input files from the
+[Hugging Face dataset](https://huggingface.co/datasets/papersblindreview/26.Oxygen.unpublished) in `data/`, for
+example with:
+
+```bash
+pip install -U huggingface_hub
+hf download papersblindreview/26.Oxygen.unpublished --repo-type dataset --local-dir data
+```
 
 | File | Content |
 |------|---------|
